@@ -1,0 +1,76 @@
+name: CI/CD Simple CRUD
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: self-hosted
+    env:
+      NET: crud-test-net-${{ github.run_id }}
+      PG: crud-test-db-${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Levantar PostgreSQL efimero
+        run: |
+          docker network create "$NET"
+          docker run -d --name "$PG" --network "$NET" \
+            -e POSTGRES_DB=simple_crud -e POSTGRES_PASSWORD=postgres \
+            postgres:15-alpine
+          for i in $(seq 1 30); do
+            docker exec "$PG" pg_isready -U postgres -d simple_crud && exit 0
+            sleep 2
+          done
+          echo "PostgreSQL no arranco"; exit 1
+
+      - name: Pruebas del backend (contenedor efimero)
+        run: |
+          mkdir -p "$HOME/.gradle-ci"
+          docker run --rm \
+            --network "$NET" \
+            -u "$(id -u):$(id -g)" \
+            -e HOME=/tmp \
+            -e GRADLE_USER_HOME=/gradle-home \
+            -e SPRING_DATASOURCE_URL=jdbc:postgresql://$PG:5432/simple_crud \
+            -e SPRING_DATASOURCE_USERNAME=postgres \
+            -e SPRING_DATASOURCE_PASSWORD=postgres \
+            -v "$PWD/simple-crud-api":/app \
+            -v "$HOME/.gradle-ci":/gradle-home \
+            -w /app \
+            eclipse-temurin:8-jdk \
+            sh gradlew --no-daemon clean test
+
+      - name: Limpiar PostgreSQL efimero
+        if: always()
+        run: |
+          docker rm -f "$PG" || true
+          docker network rm "$NET" || true
+
+  # ---------- 2. BUILD ----------
+  build:
+    needs: test
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compilar imagenes Docker
+        run: docker compose build
+
+  # ---------- 3. DEPLOY ----------
+  deploy:
+    needs: build
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Levantar / actualizar contenedores
+        run: docker compose up -d --remove-orphans
+
+      - name: Estado de los servicios
+        run: docker compose ps
+
+      - name: Limpiar imagenes antiguas
+        run: docker image prune -f

@@ -1,13 +1,10 @@
-package com.github.devtiagom.simplecrudapi;
-
-import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.context.SpringBootTest;
-
 @SpringBootTest
-class SimpleCrudApiApplicationTests {
-
-	@Test
-	void contextLoads() {
-	}
-
+@TestPropertySource(properties = {
+    "spring.sql.init.mode=never",
+    "spring.jpa.hibernate.ddl-auto=none"
+})
+class ApplicationTests {
+    @Test
+    void contextLoads() {
+    }
 }
